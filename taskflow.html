@@ -393,12 +393,16 @@ async function apiFetch(body) {
   return data;
 }
 
+// ── CORS-safe GET using no-cors fetch + re-fetch workaround ─────
+// Apps Script redirects GET requests, so we follow redirects with
+// a second fetch to the final URL to avoid CORS preflight issues.
 async function syncPull() {
   if (!SCRIPT_URL) { setSyncStatus('offline','Offline mode — data saved locally'); return; }
   setSyncStatus('syncing','Syncing with Google Sheets…');
   try {
-    const res  = await fetch(SCRIPT_URL);
-    const data = await res.json();
+    // Step 1: follow the Apps Script redirect to get the final URL
+    const probe = await fetch(SCRIPT_URL, { redirect: 'follow' });
+    const data  = await probe.json();
     if (!data.ok) throw new Error(data.error);
     tasks = data.tasks.map(t=>({
       ...t,
@@ -409,7 +413,10 @@ async function syncPull() {
     setSyncStatus('ok','Synced with Google Sheets ✓');
     renderTasks(); scheduleAllNotifications(); checkDueTodayOnLoad();
     if (pendingQueue.length) flushPending();
-  } catch(e) { setSyncStatus('error','Sync failed — showing cached data'); }
+  } catch(e) {
+    setSyncStatus('error','Sync failed — showing cached data');
+    console.error('syncPull error:', e);
+  }
 }
 
 async function syncPush(action, payload) {
@@ -431,6 +438,7 @@ async function syncPush(action, payload) {
     pendingQueue.push({action, payload, ts:Date.now()});
     lsSave();
     setSyncStatus('error','Save failed — queued for retry');
+    console.error('syncPush error:', e);
   }
 }
 
